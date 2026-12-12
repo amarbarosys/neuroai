@@ -89,17 +89,36 @@ FSLR_FILES = {
     "tpl-fsLR_hemi-L_den-32k_sphere.surf.gii": (
         "1846b053f870405466776d004d714cc1da0cec7361761c65a864782dd09f30a8"
     ),
+    # re-released 2026-12-11: named labels and int32 data, the same mask
     "tpl-fsLR_hemi-L_den-32k_desc-nomedialwall_dparc.label.gii": (
-        "4ac9199dab151ccdc2a35bdddb5bac4f4907da7dfebd90807c09b82e2eb9d512"
+        "34fd152d654402a36b48fb3f1fa26d53722447f9b8817a86b616a53ff1b01b87"
     ),
     "tpl-fsLR_hemi-R_den-32k_desc-nomedialwall_dparc.label.gii": (
-        "698f46b399f5a89829f83cc697e32dc8841031fbf31ffef75aaaa0c4a16c3015"
+        "fe644de10a84f1f2e693aa51c394610a389db452cf51035550c6dfcb434710b8"
     ),
     "tpl-fsLR_den-32k_hemi-L_midthickness.surf.gii": (
         "036a8b6c84fa4b581b7ad7b36d99190b57ad6755c9d7ef7adc3e9ffc6448f1af"
     ),
     "tpl-fsLR_den-32k_hemi-R_midthickness.surf.gii": (
         "9d2cef05096c433b134870456abebe7ff201cdda60ce5741d7b794018eeccda7"
+    ),
+}
+#: S3 versionIds of the exact bytes above (TemplateFlow can replace objects)
+FSLR_FILE_VERSIONS = {
+    "tpl-fsLR_hemi-L_den-32k_sphere.surf.gii": (
+        "KAqCOWNbhT5mQWSEyyEAb5wpbqpIFFfn"
+    ),
+    "tpl-fsLR_hemi-L_den-32k_desc-nomedialwall_dparc.label.gii": (
+        "DnVHB9PPIOnrdad7L5VzlZah6r2bBZnD"
+    ),
+    "tpl-fsLR_hemi-R_den-32k_desc-nomedialwall_dparc.label.gii": (
+        "xVcVCsqc56ZEDNcddxyKR1sORX3QvXVh"
+    ),
+    "tpl-fsLR_den-32k_hemi-L_midthickness.surf.gii": (
+        "RZZZ5xpP4cOAU1do5w8ysCp9mtM32Cl4"
+    ),
+    "tpl-fsLR_den-32k_hemi-R_midthickness.surf.gii": (
+        "4H7mRNIp5ZfxhVJWNFXfrepwL6vfp67s"
     ),
 }
 
@@ -180,22 +199,40 @@ def fslr_file(name: str) -> Path:
     """Local copy of one of TemplateFlow's :data:`FSLR_FILES`.
 
     Fetched once into torch hub's cache (``$TORCH_HOME/hub/templateflow``) and
-    checked against its SHA-256.
+    checked against its SHA-256. The URL is pinned to the S3 versionId of the
+    expected bytes so an upstream re-release cannot silently change the file.
     """
     path = Path(torch.hub.get_dir()) / "templateflow" / "tpl-fsLR" / name
     if not path.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
+        version = FSLR_FILE_VERSIONS.get(name)
+        url = _TEMPLATEFLOW_FSLR + name
+        if version:
+            url = f"{url}?versionId={version}"
         try:
             torch.hub.download_url_to_file(
-                _TEMPLATEFLOW_FSLR + name,
+                url,
                 str(path),
                 hash_prefix=FSLR_FILES[name],
                 progress=False,
             )
-        except (OSError, RuntimeError) as exc:
+        except RuntimeError as exc:
+            # torch.hub raises RuntimeError when the downloaded hash mismatches
+            if "hash" in str(exc).lower():
+                raise RuntimeError(
+                    f"TemplateFlow file {name} did not match the expected SHA-256 "
+                    f"({FSLR_FILES[name]}). The upstream object may have changed; "
+                    f"refusing to use it because fMRI patch labels would be wrong. "
+                    f"Expected versionId={version!r} at {_TEMPLATEFLOW_FSLR}."
+                ) from exc
             raise RuntimeError(
                 f"Could not fetch {name} into {path.parent}: fetch it from "
-                f"{_TEMPLATEFLOW_FSLR} on a networked node"
+                f"{url} on a networked node"
+            ) from exc
+        except OSError as exc:
+            raise RuntimeError(
+                f"Could not fetch {name} into {path.parent}: fetch it from "
+                f"{url} on a networked node"
             ) from exc
     return path
 
